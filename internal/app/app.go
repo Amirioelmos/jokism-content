@@ -29,6 +29,7 @@ type App struct {
 	music        MusicSource
 	client       *http.Client
 	bale         *Bale
+	zernio       *Zernio
 	jobs         chan Job
 	musicJobs    chan MusicJob
 	stats        Stats
@@ -74,6 +75,9 @@ func New() (*App, error) {
 	a.aparat = &Aparat{client: client, base: env("APARAT_BASE_URL", "https://www.aparat.com")}
 	a.music = NewMusicSource(client)
 	a.bale = &Bale{client: client, base: env("BALE_API_BASE", "https://tapi.bale.ai"), token: token}
+	if key, acc := strings.TrimSpace(os.Getenv("ZERNIO_API_KEY")), strings.TrimSpace(os.Getenv("ZERNIO_INSTAGRAM_ACCOUNT_ID")); key != "" && acc != "" {
+		a.zernio = &Zernio{client: client, base: env("ZERNIO_API_BASE", "https://zernio.com/api/v1"), key: key, accountID: acc}
+	}
 	a.stats.LastError.Store("")
 	a.server = &http.Server{Addr: env("LISTEN_ADDR", ":8080"), Handler: a.routes(), ReadHeaderTimeout: 10 * time.Second}
 	return a, nil
@@ -299,6 +303,52 @@ func (a *App) process(ctx context.Context, j Job) {
 		return
 	}
 	a.stats.Sent.Add(1)
+	a.postInstagram(ctx, v, s)
+}
+
+// postInstagram republishes an already-delivered Aparat video as an Instagram
+// Reel through Zernio. It is tracked under its own "ig:" key so a failure here
+// never re-sends the video to Bale, and a success is never repeated.
+func (a *App) postInstagram(ctx context.Context, v Video, s Settings) {
+	if a.zernio == nil {
+		return
+	}
+	id := "ig:" + v.ID
+	if a.store.wasSent(id) {
+		return
+	}
+	path, e := a.aparat.Download(ctx, v, 300<<20)
+	if e != nil {
+		a.fail(e)
+		return
+	}
+	defer os.Remove(path)
+	mediaURL, e := a.zernio.Upload(ctx, path, "video/mp4")
+	if e != nil {
+		a.fail(e)
+		return
+	}
+	link, e := a.zernio.PublishReel(ctx, mediaURL, a.instagramCaption(v, s))
+	if e != nil {
+		a.fail(e)
+		return
+	}
+	if e = a.store.markSent(id); e != nil {
+		a.fail(e)
+		return
+	}
+	log.Printf("ریلز اینستاگرام منتشر شد: %s", link)
+}
+
+func (a *App) instagramCaption(v Video, s Settings) string {
+	caption := strings.TrimSpace(env("INSTAGRAM_CAPTION", ""))
+	if len(a.captions) > 0 {
+		caption = a.captionFor(Settings{})
+	}
+	if tags := cleanHashtags(v.Hashtags); len(tags) > 0 {
+		caption = joinCaption(caption, strings.Join(tags, " "))
+	}
+	return caption
 }
 
 func (a *App) processMusic(ctx context.Context, j MusicJob) {
