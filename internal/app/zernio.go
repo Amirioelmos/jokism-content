@@ -146,3 +146,30 @@ func (z *Zernio) PublishReel(ctx context.Context, mediaURL, caption, title strin
 	}
 	return "", nil
 }
+
+// PublishStory publishes the video as an Instagram Story (no caption; Instagram
+// limits stories to 60 seconds and 100 MB).
+func (z *Zernio) PublishStory(ctx context.Context, mediaURL string) error {
+	var out struct {
+		Post struct {
+			Status string `json:"status"`
+		} `json:"post"`
+	}
+	err := z.do(ctx, http.MethodPost, "/posts", map[string]any{
+		"platforms": []map[string]any{{
+			"platform":             "instagram",
+			"accountId":            z.accountID,
+			"customMedia":          []map[string]string{{"type": "video", "url": mediaURL}},
+			"platformSpecificData": map[string]any{"contentType": "story"},
+		}},
+		"publishNow": true,
+	}, &out)
+	if err != nil {
+		return err
+	}
+	switch out.Post.Status {
+	case "failed", "partial", "cancelled":
+		return fmt.Errorf("انتشار استوری ناموفق بود (وضعیت %s)", out.Post.Status)
+	}
+	return nil
+}

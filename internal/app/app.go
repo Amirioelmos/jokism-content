@@ -379,6 +379,16 @@ func (a *App) postNext(ctx context.Context, z *Zernio, prefix string) {
 		}
 		a.stats.Sent.Add(1)
 		log.Printf("ارسال به %s انجام شد: %s %s", z.platform, v.ID, link)
+		if z.platform == "instagram" {
+			// The story reuses the already uploaded file. A failure here (for
+			// example a clip over Instagram's 60 s story limit) must not undo
+			// the reel, so it is only logged.
+			if e := z.PublishStory(ctx, mediaURL); e != nil {
+				log.Printf("هشدار: استوری ارسال نشد: %v", e)
+			} else {
+				log.Printf("استوری اینستاگرام ارسال شد: %s", v.ID)
+			}
+		}
 		return
 	}
 }

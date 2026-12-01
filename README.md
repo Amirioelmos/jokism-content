@@ -30,6 +30,7 @@
 - کپشن از فایل `captions.txt` به صورت تصادفی انتخاب می‌شود و مقدار `BALE_CHANNEL_LINK`، مثل `@jokism_clip`، در انتهای آن می‌آید.
 - موزیک‌ها به صورت پیش‌فرض از API سایت iTunes.ir خوانده می‌شوند؛ اول کاور آهنگ با عنوان خواننده/آهنگ و تگ `@jokism_music` در یک پست جدا ارسال می‌شود، سپس خود موزیک با کپشن کوتاه `@jokism_music` ارسال می‌شود. برای برگشت به منبع‌های قبلی می‌توانید `MUSIC_PROVIDER=iraniandj`، `MUSIC_PROVIDER=radiojavan` یا `MUSIC_PROVIDER=musics-fa` بگذارید.
 - اگر `ZERNIO_API_KEY` و `ZERNIO_INSTAGRAM_ACCOUNT_ID` تنظیم شده باشند، هر `INSTAGRAM_INTERVAL_MINUTES` دقیقه (پیش‌فرض ۶۰) یک شورتز آپارات جدا از ارسال بله دانلود و از طریق [زرنیو](https://zernio.com) به‌صورت ریلز در اینستاگرام منتشر می‌شود (آپلود با presign و سپس `POST /api/v1/posts`). وضعیت با کلید `ig:<id>` ثبت می‌شود. سقف اینستاگرام ۱۰۰ پست در ۲۴ ساعت است. حساب باید Business یا Creator باشد.
+- بعد از هر ریلز اینستاگرام، همان کلیپ به‌صورت استوری هم ارسال می‌شود (بدون کپشن؛ سقف ۶۰ ثانیه و ۱۰۰ مگابایت، خطای استوری فقط لاگ می‌شود).
 - با `ZERNIO_YOUTUBE_API_KEY` و `ZERNIO_YOUTUBE_ACCOUNT_ID` همین کار برای یوتیوب (Shorts) هم هر `YOUTUBE_INTERVAL_MINUTES` دقیقه انجام می‌شود؛ عنوان از عنوان آپارات (حداکثر ۱۰۰ کاراکتر) و وضعیت با کلید `yt:<id>` ثبت می‌شود.
 - endpoint عمومی `GET /healthz` برای health check وجود دارد؛ پنل با Basic Auth محافظت می‌شود.
 - توکن ربات فقط از environment خوانده می‌شود و داخل فایل تنظیمات یا HTML قرار نمی‌گیرد.
