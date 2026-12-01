@@ -94,6 +94,7 @@ func (a *App) Run(ctx context.Context) error {
 	a.resizeWorkers()
 	go a.scheduler(ctx)
 	go a.musicScheduler(ctx)
+	go a.instagramScheduler(ctx)
 	go func() {
 		<-ctx.Done()
 		a.cancel()
@@ -303,41 +304,73 @@ func (a *App) process(ctx context.Context, j Job) {
 		return
 	}
 	a.stats.Sent.Add(1)
-	a.postInstagram(ctx, v, s)
 }
 
-// postInstagram republishes an already-delivered Aparat video as an Instagram
-// Reel through Zernio. It is tracked under its own "ig:" key so a failure here
-// never re-sends the video to Bale, and a success is never repeated.
-func (a *App) postInstagram(ctx context.Context, v Video, s Settings) {
+// instagramScheduler publishes one Aparat short as an Instagram Reel through
+// Zernio every INSTAGRAM_INTERVAL_MINUTES (default 60), independently of the
+// Bale batches, so the account stays under Instagram's daily post cap.
+func (a *App) instagramScheduler(ctx context.Context) {
 	if a.zernio == nil {
 		return
 	}
-	id := "ig:" + v.ID
-	if a.store.wasSent(id) {
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			a.postNextInstagram(ctx)
+			timer.Reset(time.Duration(envInt("INSTAGRAM_INTERVAL_MINUTES", 60)) * time.Minute)
+		}
+	}
+}
+
+func (a *App) postNextInstagram(ctx context.Context) {
+	s := a.store.get()
+	if !s.Enabled {
 		return
 	}
-	path, e := a.aparat.Download(ctx, v, 300<<20)
+	vs, e := a.aparat.Shorts(ctx, 40)
 	if e != nil {
 		a.fail(e)
 		return
 	}
-	defer os.Remove(path)
-	mediaURL, e := a.zernio.Upload(ctx, path, "video/mp4")
-	if e != nil {
-		a.fail(e)
+	maxBytes := int64(300 << 20)
+	for _, c := range vs {
+		id := "ig:" + c.ID
+		if a.store.wasSent(id) {
+			continue
+		}
+		v, e := a.aparat.Resolve(ctx, c)
+		if e != nil {
+			a.fail(e)
+			continue
+		}
+		path, e := a.aparat.Download(ctx, v, maxBytes)
+		if e != nil {
+			a.skip(id, e)
+			continue
+		}
+		mediaURL, e := a.zernio.Upload(ctx, path, "video/mp4")
+		os.Remove(path)
+		if e != nil {
+			a.fail(e)
+			return
+		}
+		link, e := a.zernio.PublishReel(ctx, mediaURL, a.instagramCaption(v, s))
+		if e != nil {
+			a.fail(e)
+			return
+		}
+		if e = a.store.markSent(id); e != nil {
+			a.fail(e)
+			return
+		}
+		a.stats.Sent.Add(1)
+		log.Printf("ریلز اینستاگرام ارسال شد: %s %s", v.ID, link)
 		return
 	}
-	link, e := a.zernio.PublishReel(ctx, mediaURL, a.instagramCaption(v, s))
-	if e != nil {
-		a.fail(e)
-		return
-	}
-	if e = a.store.markSent(id); e != nil {
-		a.fail(e)
-		return
-	}
-	log.Printf("ریلز اینستاگرام منتشر شد: %s", link)
 }
 
 func (a *App) instagramCaption(v Video, s Settings) string {
