@@ -15,6 +15,7 @@ import (
 type Zernio struct {
 	client               *http.Client
 	base, key, accountID string
+	platform             string // "instagram" or "youtube"
 }
 
 type ZernioError struct {
@@ -107,8 +108,13 @@ func (z *Zernio) Upload(ctx context.Context, path, contentType string) (string, 
 	return p.PublicURL, nil
 }
 
-// PublishReel publishes a single video as an Instagram Reel and returns its URL.
-func (z *Zernio) PublishReel(ctx context.Context, mediaURL, caption string) (string, error) {
+// PublishReel publishes a single video as an Instagram Reel or YouTube Short
+// (the title is only used by YouTube) and returns its URL when already known.
+func (z *Zernio) PublishReel(ctx context.Context, mediaURL, caption, title string) (string, error) {
+	specific := map[string]any{"shareToFeed": true}
+	if z.platform == "youtube" {
+		specific = map[string]any{"title": title, "visibility": "public", "madeForKids": false}
+	}
 	var out struct {
 		Post struct {
 			Status    string `json:"status"`
@@ -122,9 +128,9 @@ func (z *Zernio) PublishReel(ctx context.Context, mediaURL, caption string) (str
 		"content":    caption,
 		"mediaItems": []map[string]string{{"type": "video", "url": mediaURL}},
 		"platforms": []map[string]any{{
-			"platform":             "instagram",
+			"platform":             z.platform,
 			"accountId":            z.accountID,
-			"platformSpecificData": map[string]any{"shareToFeed": true},
+			"platformSpecificData": specific,
 		}},
 		"publishNow": true,
 	}, &out)

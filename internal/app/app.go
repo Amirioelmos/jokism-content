@@ -29,7 +29,8 @@ type App struct {
 	music        MusicSource
 	client       *http.Client
 	bale         *Bale
-	zernio       *Zernio
+	zernio       *Zernio // Instagram
+	youtube      *Zernio
 	jobs         chan Job
 	musicJobs    chan MusicJob
 	stats        Stats
@@ -76,7 +77,11 @@ func New() (*App, error) {
 	a.music = NewMusicSource(client)
 	a.bale = &Bale{client: client, base: env("BALE_API_BASE", "https://tapi.bale.ai"), token: token}
 	if key, acc := strings.TrimSpace(os.Getenv("ZERNIO_API_KEY")), strings.TrimSpace(os.Getenv("ZERNIO_INSTAGRAM_ACCOUNT_ID")); key != "" && acc != "" {
-		a.zernio = &Zernio{client: client, base: env("ZERNIO_API_BASE", "https://zernio.com/api/v1"), key: key, accountID: acc}
+		a.zernio = &Zernio{client: client, base: env("ZERNIO_API_BASE", "https://zernio.com/api/v1"), key: key, accountID: acc, platform: "instagram"}
+	}
+	// YouTube may live in a different Zernio workspace, so it has its own key.
+	if key, acc := strings.TrimSpace(os.Getenv("ZERNIO_YOUTUBE_API_KEY")), strings.TrimSpace(os.Getenv("ZERNIO_YOUTUBE_ACCOUNT_ID")); key != "" && acc != "" {
+		a.youtube = &Zernio{client: client, base: env("ZERNIO_API_BASE", "https://zernio.com/api/v1"), key: key, accountID: acc, platform: "youtube"}
 	}
 	a.stats.LastError.Store("")
 	a.server = &http.Server{Addr: env("LISTEN_ADDR", ":8080"), Handler: a.routes(), ReadHeaderTimeout: 10 * time.Second}
@@ -94,7 +99,8 @@ func (a *App) Run(ctx context.Context) error {
 	a.resizeWorkers()
 	go a.scheduler(ctx)
 	go a.musicScheduler(ctx)
-	go a.instagramScheduler(ctx)
+	go a.zernioScheduler(ctx, a.zernio, "ig:", "INSTAGRAM_INTERVAL_MINUTES")
+	go a.zernioScheduler(ctx, a.youtube, "yt:", "YOUTUBE_INTERVAL_MINUTES")
 	go func() {
 		<-ctx.Done()
 		a.cancel()
@@ -306,11 +312,11 @@ func (a *App) process(ctx context.Context, j Job) {
 	a.stats.Sent.Add(1)
 }
 
-// instagramScheduler publishes one Aparat short as an Instagram Reel through
-// Zernio every INSTAGRAM_INTERVAL_MINUTES (default 60), independently of the
-// Bale batches, so the account stays under Instagram's daily post cap.
-func (a *App) instagramScheduler(ctx context.Context) {
-	if a.zernio == nil {
+// zernioScheduler publishes one Aparat short through Zernio (Instagram Reel or
+// YouTube Short) every <intervalEnv> minutes (default 60), independently of the
+// Bale batches, so each account stays under its daily post cap.
+func (a *App) zernioScheduler(ctx context.Context, z *Zernio, prefix, intervalEnv string) {
+	if z == nil {
 		return
 	}
 	timer := time.NewTimer(5 * time.Second)
@@ -320,13 +326,13 @@ func (a *App) instagramScheduler(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			a.postNextInstagram(ctx)
-			timer.Reset(time.Duration(envInt("INSTAGRAM_INTERVAL_MINUTES", 60)) * time.Minute)
+			a.postNext(ctx, z, prefix)
+			timer.Reset(time.Duration(envInt(intervalEnv, 60)) * time.Minute)
 		}
 	}
 }
 
-func (a *App) postNextInstagram(ctx context.Context) {
+func (a *App) postNext(ctx context.Context, z *Zernio, prefix string) {
 	s := a.store.get()
 	if !s.Enabled {
 		return
@@ -338,7 +344,7 @@ func (a *App) postNextInstagram(ctx context.Context) {
 	}
 	maxBytes := int64(300 << 20)
 	for _, c := range vs {
-		id := "ig:" + c.ID
+		id := prefix + c.ID
 		if a.store.wasSent(id) {
 			continue
 		}
@@ -352,13 +358,17 @@ func (a *App) postNextInstagram(ctx context.Context) {
 			a.skip(id, e)
 			continue
 		}
-		mediaURL, e := a.zernio.Upload(ctx, path, "video/mp4")
+		mediaURL, e := z.Upload(ctx, path, "video/mp4")
 		os.Remove(path)
 		if e != nil {
 			a.fail(e)
 			return
 		}
-		link, e := a.zernio.PublishReel(ctx, mediaURL, a.instagramCaption(v, s))
+		caption := a.instagramCaption(v, s)
+		if z.platform == "youtube" {
+			caption = joinCaption(caption, "#shorts")
+		}
+		link, e := z.PublishReel(ctx, mediaURL, caption, shortTitle(v.Title))
 		if e != nil {
 			a.fail(e)
 			return
@@ -368,9 +378,21 @@ func (a *App) postNextInstagram(ctx context.Context) {
 			return
 		}
 		a.stats.Sent.Add(1)
-		log.Printf("ریلز اینستاگرام ارسال شد: %s %s", v.ID, link)
+		log.Printf("ارسال به %s انجام شد: %s %s", z.platform, v.ID, link)
 		return
 	}
+}
+
+// shortTitle returns a YouTube-safe title (at most 100 characters).
+func shortTitle(t string) string {
+	t = strings.TrimSpace(t)
+	if t == "" {
+		return "کلیپ طنز"
+	}
+	if r := []rune(t); len(r) > 100 {
+		t = string(r[:100])
+	}
+	return t
 }
 
 func (a *App) instagramCaption(v Video, s Settings) string {
